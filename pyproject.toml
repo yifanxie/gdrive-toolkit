@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gdrive-toolkit"
+version = "0.1.0"
+description = "Small CLI toolkit for authorizing, listing, uploading, and transferring Google Drive files."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "google-api-python-client>=2.130.0",
+    "google-auth-httplib2>=0.2.0",
+    "google-auth-oauthlib>=1.2.0",
+]
+
+[project.scripts]
+gdrive-toolkit = "gdrive_toolkit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

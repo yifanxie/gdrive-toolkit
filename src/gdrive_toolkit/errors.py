@@ -1,0 +1,2 @@
+class DriveToolkitError(RuntimeError):
+    pass
