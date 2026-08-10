@@ -368,6 +368,20 @@ def upload_local_path(
     return stats
 
 
+def count_local_upload_files(source: Path) -> int:
+    source = source.expanduser()
+    if not source.exists():
+        raise DriveToolkitError(f"Local source path does not exist: {source}")
+
+    if source.is_file():
+        return 1
+
+    if not source.is_dir():
+        raise DriveToolkitError(f"Local source path is not a regular file or directory: {source}")
+
+    return _count_directory_upload_files(source)
+
+
 def transfer_drive_folder(
     source_client: DriveClient,
     source_folder_id: str,
@@ -481,6 +495,18 @@ def _upload_directory_contents(
         else:
             stats.skipped += 1
             log(f"skip unsupported local path {child}")
+
+
+def _count_directory_upload_files(directory: Path) -> int:
+    count = 0
+    for child in sorted(directory.iterdir(), key=lambda path: (not path.is_dir(), path.name.lower())):
+        if child.is_symlink():
+            continue
+        if child.is_dir():
+            count += _count_directory_upload_files(child)
+        elif child.is_file():
+            count += 1
+    return count
 
 
 def _upload_one_local_file(
