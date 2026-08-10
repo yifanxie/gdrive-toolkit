@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from .errors import DriveToolkitError
 from .ids import extract_drive_id
@@ -192,7 +192,7 @@ def cmd_upload(args: argparse.Namespace) -> int:
     store = drive.ConfigStore(args.config_dir)
     client = None if args.dry_run else drive.DriveClient.from_profile(store, args.profile)
     parent_id = extract_drive_id(args.parent_id)
-    progress = upload_progress_printer(args)
+    progress = upload_progress_printer(args, drive)
     try:
         stats = drive.upload_local_path(
             client=client,
@@ -273,26 +273,65 @@ def is_http_error(error: Exception) -> bool:
     )
 
 
-def upload_progress_printer(args: argparse.Namespace) -> "UploadProgressPrinter | None":
-    if args.dry_run:
+def upload_progress_printer(
+    args: argparse.Namespace,
+    drive_module: Any | None = None,
+) -> "UploadProgressPrinter | None":
+    source = args.source.expanduser()
+    total_files = None
+    if drive_module is not None and progress_is_enabled(args.dry_run, args.progress):
+        total_files = drive_module.count_local_upload_files(source)
+    return upload_progress_printer_for(
+        source=source,
+        dry_run=args.dry_run,
+        progress=args.progress,
+        total_files=total_files,
+    )
+
+
+def upload_progress_printer_for(
+    source: Path,
+    dry_run: bool,
+    progress: bool | None,
+    total_files: int | None = None,
+) -> "UploadProgressPrinter | None":
+    if not progress_is_enabled(dry_run, progress):
         return None
-    if args.progress is False:
-        return None
-    if args.progress is None and not sys.stderr.isatty():
-        return None
-    return UploadProgressPrinter(args.source.expanduser(), sys.stderr)
+    return UploadProgressPrinter(source, sys.stderr, total_files=total_files)
+
+
+def progress_is_enabled(dry_run: bool, progress: bool | None) -> bool:
+    if dry_run:
+        return False
+    if progress is False:
+        return False
+    return not (progress is None and not sys.stderr.isatty())
 
 
 class UploadProgressPrinter:
-    def __init__(self, source: Path, stream: TextIO):
+    def __init__(self, source: Path, stream: TextIO, total_files: int | None = None):
         self.source = source
         self.base_path = source.parent
         self.stream = stream
+        self.total_files = total_files
+        self.completed_files = 0
+        self.completed_paths: set[Path] = set()
         self.last_line_length = 0
         self.has_pending_line = False
 
     def __call__(self, path: Path, uploaded: int, total: int | None) -> None:
         label = self.display_path(path)
+        if self.total_files is not None:
+            line, done = self.total_progress_line(path, label, uploaded, total)
+            self.render(line, done=done)
+            if done:
+                self.mark_completed(path)
+            return
+
+        line, done = self.file_progress_line(label, uploaded, total)
+        self.render(line, done=done)
+
+    def file_progress_line(self, label: str, uploaded: int, total: int | None) -> tuple[str, bool]:
         if total == 0:
             line = f"uploading {label}: 100.0% (0 B/0 B)"
             done = True
@@ -307,7 +346,62 @@ class UploadProgressPrinter:
         else:
             line = f"uploading {label}: {format_bytes(uploaded)}"
             done = False
-        self.render(line, done=done)
+        return line, done
+
+    def total_progress_line(
+        self,
+        path: Path,
+        label: str,
+        uploaded: int,
+        total: int | None,
+    ) -> tuple[str, bool]:
+        done = total == 0 or (total is not None and uploaded >= total)
+        completed = self.completed_files
+        if done and self.progress_key(path) not in self.completed_paths:
+            completed += 1
+
+        if done:
+            overall_percent = self.overall_percent(completed)
+            line = f"uploaded {completed}/{self.total_files} files ({overall_percent:.1f}%) {label}"
+            return line, True
+
+        current_fraction = self.current_file_fraction(uploaded, total)
+        overall_percent = self.overall_percent(self.completed_files + current_fraction)
+        completed_note = f"{self.completed_files}/{self.total_files} files done"
+        if total:
+            uploaded = min(uploaded, total)
+            current_percent = uploaded / total * 100
+            current_note = (
+                f"{current_percent:.1f}% "
+                f"({format_bytes(uploaded)}/{format_bytes(total)})"
+            )
+        else:
+            current_note = format_bytes(uploaded)
+        line = f"uploading {overall_percent:.1f}% total ({completed_note}) {label}: {current_note}"
+        return line, False
+
+    def current_file_fraction(self, uploaded: int, total: int | None) -> float:
+        if total is None or total <= 0:
+            return 0.0
+        return min(uploaded, total) / total
+
+    def overall_percent(self, uploaded_file_units: float) -> float:
+        if not self.total_files:
+            return 100.0
+        return min(uploaded_file_units / self.total_files * 100, 100.0)
+
+    def mark_completed(self, path: Path) -> None:
+        key = self.progress_key(path)
+        if key in self.completed_paths:
+            return
+        self.completed_paths.add(key)
+        self.completed_files += 1
+
+    def progress_key(self, path: Path) -> Path:
+        try:
+            return path.resolve()
+        except OSError:
+            return path
 
     def close(self) -> None:
         if self.has_pending_line:

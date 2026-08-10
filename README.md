@@ -135,9 +135,11 @@ gdrive-toolkit upload destination /path/to/local/folder --parent-id DEST_FOLDER_
 The `--parent-id` value can be a Drive folder ID or a Drive folder URL. If it is
 omitted, uploads go to the destination profile's Drive root.
 
-Upload progress is shown automatically in interactive terminals. Use
-`--progress` to force progress output when stderr is redirected, or
-`--no-progress` for quieter logs.
+Upload progress is shown automatically in interactive terminals. For local file
+and directory uploads, progress is based on the total number of uploadable files
+under the selected source, with current-file byte progress shown while a file is
+in flight. Use `--progress` to force progress output when stderr is redirected,
+or `--no-progress` for quieter logs.
 
 ## Transfer Between Drives
 
